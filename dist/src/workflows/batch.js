@@ -4,18 +4,19 @@ import { editAndWait } from "./editAndWait.js";
 import { publishAndWait } from "./publishAndWait.js";
 // Checked here because the API sees these only after the import and any paid agent edit have run.
 function parsePublish(raw, idx) {
-    if (raw === undefined)
-        return undefined;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    if (raw === undefined || raw === null || raw === false)
+        return undefined; // do not publish
+    if (typeof raw !== "object" || Array.isArray(raw)) {
         throw new Error(`Manifest item ${idx} \`publish\` must be an object, for example {"access_level": "private"}.`);
     }
-    const p = raw;
+    // A null setting counts as not given.
+    const p = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== null));
     for (const [key, allowed] of [["access_level", ACCESS_LEVELS], ["media_type", MEDIA_TYPES], ["resolution", RESOLUTIONS]]) {
         if (p[key] !== undefined && !allowed.includes(p[key])) {
             throw new Error(`Manifest item ${idx} \`publish.${key}\` is ${JSON.stringify(p[key])}. Use one of: ${allowed.join(", ")}.`);
         }
     }
-    return raw;
+    return p;
 }
 // Private unless the manifest says otherwise; omitting it would publish at the drive's default.
 const accessLevel = (publish) => publish.access_level ?? "private";
@@ -79,7 +80,7 @@ export function planBatch(m) {
 }
 async function runItem(client, item, m, opts) {
     const emit = (phase, detail) => opts.onItemEvent?.({ name: item.name, phase, detail });
-    const poll = opts.pollFor?.(item) ?? opts.poll;
+    const poll = () => opts.pollFor?.(item) ?? opts.poll; // one per job, because each remembers its last label
     try {
         if (!("url" in item.source)) {
             throw new Error(`Item "${item.name}" uses a local file source; run it via the CLI import path, not the in-memory batch path.`);
@@ -92,13 +93,13 @@ async function runItem(client, item, m, opts) {
             callback_url: m.callback_url
         };
         emit("import");
-        const imp = await importAndWait(client, importReq, poll);
+        const imp = await importAndWait(client, importReq, poll());
         if (!imp.ok)
             return { name: item.name, status: "failed", error: imp.error ?? "import failed" };
         let aiCredits;
         if (item.agent_prompt) {
             emit("agent");
-            const ed = await editAndWait(client, { project_id: imp.projectId, prompt: item.agent_prompt, callback_url: m.callback_url }, poll);
+            const ed = await editAndWait(client, { project_id: imp.projectId, prompt: item.agent_prompt, callback_url: m.callback_url }, poll());
             if (!ed.ok)
                 return { name: item.name, status: "failed", projectId: imp.projectId, error: ed.error ?? "agent failed" };
             aiCredits = ed.aiCreditsUsed;
@@ -112,7 +113,7 @@ async function runItem(client, item, m, opts) {
                 resolution: item.publish.resolution,
                 access_level: accessLevel(item.publish),
                 callback_url: m.callback_url
-            }, poll);
+            }, poll());
             if (!pub.ok)
                 return { name: item.name, status: "failed", projectId: imp.projectId, error: pub.error ?? "publish failed" };
             shareUrl = pub.shareUrl;

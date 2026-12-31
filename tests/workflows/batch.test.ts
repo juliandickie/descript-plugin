@@ -134,11 +134,12 @@ test("parseManifest refuses publish settings the API would refuse, and names the
   // The API sees them only after the import and any paid agent edit have run.
   assert.throws(() => parseManifest(withPublish({ access_level: "secret" })), /item 0 .*access_level.*"secret".*public, unlisted, drive, private/);
   assert.throws(() => parseManifest(withPublish({ access_level: "Private" })), /access_level/);
-  assert.throws(() => parseManifest(withPublish({ access_level: null })), /access_level/);
   assert.throws(() => parseManifest(withPublish({ media_type: "video" })), /media_type.*Video, Audio/);
   assert.throws(() => parseManifest(withPublish({ resolution: "4k" })), /resolution.*4K/);
+  for (const none of [undefined, null, false]) assert.equal(parseManifest(withPublish(none)).items[0]!.publish, undefined);
+  assert.deepEqual(parseManifest(withPublish({ access_level: null, resolution: "4K" })).items[0]!.publish, { resolution: "4K" });
   for (const bad of ["yes", true, []]) assert.throws(() => parseManifest(withPublish(bad)), /item 0 .*publish.*object/);
-  for (const ok of [undefined, {}, { access_level: "unlisted", media_type: "Audio" }]) assert.doesNotThrow(() => parseManifest(withPublish(ok)));
+  for (const ok of [{}, { access_level: "unlisted", media_type: "Audio" }]) assert.doesNotThrow(() => parseManifest(withPublish(ok)));
 });
 
 test("planBatch shows who will be able to open each published item", () => {

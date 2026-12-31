@@ -376,10 +376,11 @@ test("batch run names the item on each progress line, and --json stays silent", 
     writeFileSync(file, JSON.stringify({ items: [{ name: "Vid 1", source: { url: "https://x/a.mp4" }, agent_prompt: "tidy" }] }));
     const importDone: MockResponseSpec = { status: 200, json: { job_id: "j", job_type: "import/project_media", job_state: "stopped", ...base,
       result: { status: "success", media_status: {}, media_seconds_used: 0 } } };
-    installMockFetch([submit, importDone, ...agentSequence()]);
+    installMockFetch([submit, running("j", "import/project_media", "Editing script"), importDone, ...agentSequence()]);
     const human = await run(["batch", "run", file, "--confirm"]);
     assert.equal(human.code, 0, human.err + human.out);
-    assert.equal(human.err, "  progress - Vid 1 - Editing script\n  progress - Vid 1 - Applying Studio Sound\n");
+    assert.equal(human.err, "  progress - Vid 1 - Editing script\n  progress - Vid 1 - Editing script\n  progress - Vid 1 - Applying Studio Sound\n",
+      "the import and the agent edit are two jobs, so the same label shows for each");
     installMockFetch([submit, importDone, ...agentSequence()]);
     const json = await run(["batch", "run", file, "--confirm", "--json"]);
     assert.equal(json.code, 0, json.err);
