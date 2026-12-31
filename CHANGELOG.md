@@ -4,7 +4,7 @@
 
 From the 2026-10-23 review of Descript's October release (`docs/field-reports/2026-10-23-october-release-search-and-mcp-review.md`). Descript changed the published spec without bumping its version (still 1.2).
 
-- **Changed - a batch manifest's publish settings are checked before anything runs.** `access_level`, `media_type` and `resolution` must be values that `descript publish` accepts, and `publish` must be an object. Before, a wrong value reached the API only after the import and any paid agent edit had finished. `batch plan` and `batch run` both exit 2 and name the item and the choices.
+- **Changed - a batch manifest's publish settings are checked before anything runs.** `access_level`, `media_type` and `resolution` must be values that `descript publish` accepts, and `publish` must be an object, or `false` or `null` for an item that is not published. Before, a wrong value reached the API only after the import and any paid agent edit had finished. `batch plan` and `batch run` both exit 2 and name the item and the choices.
 - **Changed - `batch plan` shows who can open each published item,** for example `publish(Video 1080p private)`. An item that names no level shows `private`, which is what it gets.
 - **New - `batch run` shows Underlord's progress labels** on stderr, with the item's name on each line. `--json` stays silent.
 - **Fixed - `jobs list --limit` and `projects list --limit` with no number were read as 1.** They are now a usage error (exit 2, no request), as in `search`.
