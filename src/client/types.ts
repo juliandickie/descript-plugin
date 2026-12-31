@@ -11,7 +11,11 @@ export type JobType = "import/project_media" | "import/drive_media" | "agent" | 
  * The API accepts all four (live-verified 2026-09-30); the plugin still sends
  * `private` unless the caller names a level.
  */
-export type AccessLevel = "public" | "unlisted" | "drive" | "private";
+// What a publish request accepts. The CLI flags and the batch manifest check against these.
+export const ACCESS_LEVELS = ["public", "unlisted", "drive", "private"] as const;
+export const MEDIA_TYPES = ["Video", "Audio"] as const;
+export const RESOLUTIONS = ["480p", "720p", "1080p", "1440p", "4K"] as const;
+export type AccessLevel = (typeof ACCESS_LEVELS)[number];
 
 export interface ApiErrorBody {
   error: string;

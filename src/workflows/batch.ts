@@ -1,5 +1,5 @@
 import type { DescriptClient } from "../client/index.js";
-import type { AccessLevel, ImportRequest } from "../client/types.js";
+import { ACCESS_LEVELS, MEDIA_TYPES, RESOLUTIONS, type AccessLevel, type ImportRequest } from "../client/types.js";
 import { importAndWait } from "./importAndWait.js";
 import { editAndWait } from "./editAndWait.js";
 import { publishAndWait } from "./publishAndWait.js";
@@ -11,13 +11,31 @@ export interface BatchItem {
   project_id?: string;
   project_name?: string;
   agent_prompt?: string;
-  publish?: { media_type?: "Video" | "Audio"; resolution?: "480p" | "720p" | "1080p" | "1440p" | "4K"; access_level?: AccessLevel };
+  publish?: { media_type?: (typeof MEDIA_TYPES)[number]; resolution?: (typeof RESOLUTIONS)[number]; access_level?: AccessLevel };
 }
 export interface BatchManifest {
   concurrency: number;
   callback_url?: string;
   items: BatchItem[];
 }
+
+// Checked here because the API sees these only after the import and any paid agent edit have run.
+function parsePublish(raw: unknown, idx: number): BatchItem["publish"] {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`Manifest item ${idx} \`publish\` must be an object, for example {"access_level": "private"}.`);
+  }
+  const p = raw as Record<string, unknown>;
+  for (const [key, allowed] of [["access_level", ACCESS_LEVELS], ["media_type", MEDIA_TYPES], ["resolution", RESOLUTIONS]] as const) {
+    if (p[key] !== undefined && !(allowed as readonly unknown[]).includes(p[key])) {
+      throw new Error(`Manifest item ${idx} \`publish.${key}\` is ${JSON.stringify(p[key])}. Use one of: ${allowed.join(", ")}.`);
+    }
+  }
+  return raw as BatchItem["publish"];
+}
+
+// Private unless the manifest says otherwise; omitting it would publish at the drive's default.
+const accessLevel = (publish: NonNullable<BatchItem["publish"]>): AccessLevel => publish.access_level ?? "private";
 
 export function parseManifest(raw: unknown): BatchManifest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -49,7 +67,7 @@ export function parseManifest(raw: unknown): BatchManifest {
       project_id: typeof i.project_id === "string" ? i.project_id : undefined,
       project_name: typeof i.project_name === "string" ? i.project_name : undefined,
       agent_prompt: typeof i.agent_prompt === "string" ? i.agent_prompt : undefined,
-      publish: i.publish as BatchItem["publish"] | undefined
+      publish: parsePublish(i.publish, idx)
     };
   });
   const concurrency = typeof obj.concurrency === "number" && obj.concurrency > 0 ? obj.concurrency : 2;
@@ -73,7 +91,7 @@ export function planBatch(m: BatchManifest): BatchPlan {
   const lines = m.items.map((it) => {
     const parts = [`import(${"url" in it.source ? it.source.url : it.source.file})`];
     if (it.agent_prompt) parts.push(`agent("${it.agent_prompt}")`);
-    if (it.publish) parts.push(`publish(${it.publish.media_type ?? "Video"} ${it.publish.resolution ?? ""})`.trim());
+    if (it.publish) parts.push(`publish(${[it.publish.media_type ?? "Video", it.publish.resolution, accessLevel(it.publish)].filter(Boolean).join(" ")})`);
     return `- ${it.name}: ${parts.join(" -> ")}`;
   });
   const willEdit = m.items.filter((i) => i.agent_prompt).length;
@@ -107,11 +125,13 @@ export interface BatchReport {
 export interface RunBatchOptions {
   confirm: boolean;
   poll?: PollOptions;
+  pollFor?: (item: BatchItem) => PollOptions;
   onItemEvent?: (event: { name: string; phase: string; detail?: string }) => void;
 }
 
 async function runItem(client: DescriptClient, item: BatchItem, m: BatchManifest, opts: RunBatchOptions): Promise<BatchItemReport> {
   const emit = (phase: string, detail?: string) => opts.onItemEvent?.({ name: item.name, phase, detail });
+  const poll = opts.pollFor?.(item) ?? opts.poll;
   try {
     if (!("url" in item.source)) {
       throw new Error(`Item "${item.name}" uses a local file source; run it via the CLI import path, not the in-memory batch path.`);
@@ -124,13 +144,13 @@ async function runItem(client: DescriptClient, item: BatchItem, m: BatchManifest
       callback_url: m.callback_url
     };
     emit("import");
-    const imp = await importAndWait(client, importReq, opts.poll);
+    const imp = await importAndWait(client, importReq, poll);
     if (!imp.ok) return { name: item.name, status: "failed", error: imp.error ?? "import failed" };
     let aiCredits: number | undefined;
 
     if (item.agent_prompt) {
       emit("agent");
-      const ed = await editAndWait(client, { project_id: imp.projectId, prompt: item.agent_prompt, callback_url: m.callback_url }, opts.poll);
+      const ed = await editAndWait(client, { project_id: imp.projectId, prompt: item.agent_prompt, callback_url: m.callback_url }, poll);
       if (!ed.ok) return { name: item.name, status: "failed", projectId: imp.projectId, error: ed.error ?? "agent failed" };
       aiCredits = ed.aiCreditsUsed;
     }
@@ -142,10 +162,9 @@ async function runItem(client: DescriptClient, item: BatchItem, m: BatchManifest
         project_id: imp.projectId,
         media_type: item.publish.media_type,
         resolution: item.publish.resolution,
-        // Private unless the manifest says otherwise; omitting it would publish at the drive's default.
-        access_level: item.publish.access_level ?? "private",
+        access_level: accessLevel(item.publish),
         callback_url: m.callback_url
-      }, opts.poll);
+      }, poll);
       if (!pub.ok) return { name: item.name, status: "failed", projectId: imp.projectId, error: pub.error ?? "publish failed" };
       shareUrl = pub.shareUrl;
     }

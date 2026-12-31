@@ -368,3 +368,35 @@ test("descript_agent through the MCP shim returns clean JSON with no progress li
     if (prev === undefined) delete process.env.DESCRIPT_API_TOKEN; else process.env.DESCRIPT_API_TOKEN = prev;
   }
 });
+
+test("batch run names the item on each progress line, and --json stays silent", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "descript-batch-"));
+  try {
+    const file = join(dir, "m.json");
+    writeFileSync(file, JSON.stringify({ items: [{ name: "Vid 1", source: { url: "https://x/a.mp4" }, agent_prompt: "tidy" }] }));
+    const importDone: MockResponseSpec = { status: 200, json: { job_id: "j", job_type: "import/project_media", job_state: "stopped", ...base,
+      result: { status: "success", media_status: {}, media_seconds_used: 0 } } };
+    installMockFetch([submit, importDone, ...agentSequence()]);
+    const human = await run(["batch", "run", file, "--confirm"]);
+    assert.equal(human.code, 0, human.err + human.out);
+    assert.equal(human.err, "  progress - Vid 1 - Editing script\n  progress - Vid 1 - Applying Studio Sound\n");
+    installMockFetch([submit, importDone, ...agentSequence()]);
+    const json = await run(["batch", "run", file, "--confirm", "--json"]);
+    assert.equal(json.code, 0, json.err);
+    assert.equal(json.err, "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("jobs list and projects list refuse --limit with no value instead of reading it as 1", async () => {
+  for (const cmd of [["jobs", "list"], ["projects", "list"]]) {
+    for (const limit of [["--limit"], ["--limit", ""], ["--limit", "0"], ["--limit", "101"], ["--limit", "2.5"]]) {
+      const { calls } = installMockFetch([{ status: 200, json: { data: [] } }]);
+      const r = await run([...cmd, ...limit]);
+      assert.equal(r.code, 2, `${cmd.join(" ")} ${limit.join(" ")}: ${r.err}${r.out}`);
+      assert.match(r.err, /--limit must be an integer between 1 and 100/);
+      assert.equal(calls.length, 0);
+    }
+  }
+});

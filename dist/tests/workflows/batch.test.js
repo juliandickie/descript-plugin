@@ -111,3 +111,21 @@ test("runBatch preserves manifest order in the report under concurrency", async 
     assert.equal(report.items[1].name, "bravo");
     assert.equal(report.succeeded, 2);
 });
+const withPublish = (publish) => ({ items: [{ name: "vid1", source: { url: "https://x/a.mp4" }, publish }] });
+test("parseManifest refuses publish settings the API would refuse, and names the item and the choices", () => {
+    // The API sees them only after the import and any paid agent edit have run.
+    assert.throws(() => parseManifest(withPublish({ access_level: "secret" })), /item 0 .*access_level.*"secret".*public, unlisted, drive, private/);
+    assert.throws(() => parseManifest(withPublish({ access_level: "Private" })), /access_level/);
+    assert.throws(() => parseManifest(withPublish({ access_level: null })), /access_level/);
+    assert.throws(() => parseManifest(withPublish({ media_type: "video" })), /media_type.*Video, Audio/);
+    assert.throws(() => parseManifest(withPublish({ resolution: "4k" })), /resolution.*4K/);
+    for (const bad of ["yes", true, []])
+        assert.throws(() => parseManifest(withPublish(bad)), /item 0 .*publish.*object/);
+    for (const ok of [undefined, {}, { access_level: "unlisted", media_type: "Audio" }])
+        assert.doesNotThrow(() => parseManifest(withPublish(ok)));
+});
+test("planBatch shows who will be able to open each published item", () => {
+    const line = (publish) => planBatch(parseManifest(withPublish(publish))).lines[0];
+    assert.match(line({ resolution: "1080p", access_level: "public" }), /publish\(Video 1080p public\)$/);
+    assert.match(line({}), /publish\(Video private\)$/, "private is what an item that names no level gets");
+});
