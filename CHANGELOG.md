@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 - 2027-01-01
+
+Agent follow-ups, visual search, and batch publish settings that are checked before anything runs.
 
 From the 2026-10-23 review of Descript's October release (`docs/field-reports/2026-10-23-october-release-search-and-mcp-review.md`). Descript changed the published spec without bumping its version (still 1.2).
 
