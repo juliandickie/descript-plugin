@@ -8,6 +8,7 @@ import { pollJob } from "../../workflows/poll.js";
 import { publishAndWait } from "../../workflows/publishAndWait.js";
 import { directUpload, mediaRefForFile, mediaRefForUrl } from "../../workflows/upload.js";
 import { parseManifest, planBatch, runBatch } from "../../workflows/batch.js";
+import { ACCESS_LEVELS, MEDIA_TYPES, RESOLUTIONS } from "../../client/types.js";
 import { exportBatch } from "../../workflows/exportBatch.js";
 import { parseNamingManifest, renderBatchNames, VIMEO_NAME_CAP } from "../../workflows/nameTemplate.js";
 import { sanitize } from "../../workflows/filenameSanitize.js";
@@ -51,9 +52,6 @@ function exportPollFor(ctx, count, titles = new Map()) {
     };
 }
 const TEAM_ACCESS = ["edit", "comment", "view", "none"];
-const MEDIA_TYPE = ["Video", "Audio"];
-const RESOLUTION = ["480p", "720p", "1080p", "1440p", "4K"];
-const ACCESS_LEVEL = ["public", "unlisted", "drive", "private"];
 const JOB_TYPE = ["import/project_media", "import/drive_media", "agent", "publish", "export/timeline"];
 const PROJECT_SORT = ["name", "created_at", "updated_at", "last_viewed_at"];
 const PROJECT_DIRECTION = ["asc", "desc"];
@@ -690,11 +688,11 @@ export const COMMANDS = {
             fail(ctx.io, "Provide --project-id");
             return 2;
         }
-        if (badEnum(ctx, "media-type", MEDIA_TYPE))
+        if (badEnum(ctx, "media-type", MEDIA_TYPES))
             return 2;
-        if (badEnum(ctx, "resolution", RESOLUTION))
+        if (badEnum(ctx, "resolution", RESOLUTIONS))
             return 2;
-        if (badEnum(ctx, "access-level", ACCESS_LEVEL))
+        if (badEnum(ctx, "access-level", ACCESS_LEVELS))
             return 2;
         // Private unless told otherwise. The API falls back to the drive's configured
         // default when access_level is omitted, which can be externally reachable, so
@@ -728,16 +726,9 @@ export const COMMANDS = {
         if (sub === "list") {
             if (badEnum(ctx, "type", JOB_TYPE))
                 return 2;
-            const limitRaw = ctx.flags.limit;
-            let limit;
-            if (limitRaw !== undefined) {
-                const n = Number(limitRaw);
-                if (!Number.isInteger(n) || n < 1 || n > 100) {
-                    fail(ctx.io, "--limit must be an integer between 1 and 100");
-                    return 2;
-                }
-                limit = n;
-            }
+            const limit = parseLimit(ctx, ctx.flags.limit);
+            if (limit === null)
+                return 2;
             const query = {
                 project_id: typeof ctx.flags["project-id"] === "string" ? ctx.flags["project-id"] : undefined,
                 type: typeof ctx.flags.type === "string" ? ctx.flags.type : undefined,
@@ -775,16 +766,9 @@ export const COMMANDS = {
                 return 2;
             if (badEnum(ctx, "direction", PROJECT_DIRECTION))
                 return 2;
-            const rawLimit = ctx.flags["limit"];
-            let limit;
-            if (rawLimit !== undefined) {
-                const n = Number(rawLimit);
-                if (!Number.isInteger(n) || n < 1 || n > 100) {
-                    fail(ctx.io, "--limit must be an integer between 1 and 100");
-                    return 2;
-                }
-                limit = n;
-            }
+            const limit = parseLimit(ctx, ctx.flags["limit"]);
+            if (limit === null)
+                return 2;
             const query = {
                 name: typeof ctx.flags["name"] === "string" ? ctx.flags["name"] : undefined,
                 folder_path: typeof ctx.flags["folder-path"] === "string" ? ctx.flags["folder-path"] : undefined,
@@ -1071,11 +1055,11 @@ export const COMMANDS = {
         const concurrency = parseConcurrency(ctx, typeof ctx.flags.concurrency === "string" ? ctx.flags.concurrency : undefined, 5);
         if (concurrency === null)
             return 2;
-        if (badEnum(ctx, "media-type", MEDIA_TYPE))
+        if (badEnum(ctx, "media-type", MEDIA_TYPES))
             return 2;
-        if (badEnum(ctx, "resolution", RESOLUTION))
+        if (badEnum(ctx, "resolution", RESOLUTIONS))
             return 2;
-        if (badEnum(ctx, "access-level", ACCESS_LEVEL))
+        if (badEnum(ctx, "access-level", ACCESS_LEVELS))
             return 2;
         const outputDir = typeof ctx.flags["output-dir"] === "string" ? ctx.flags["output-dir"] : ".";
         const endMarker = ctx.flags["no-end-marker"] !== true;
@@ -1284,7 +1268,7 @@ export const COMMANDS = {
                 fail(ctx.io, "Refusing to run. Review `descript batch plan` first, then re-run with --confirm.");
                 return 2;
             }
-            const report = await runBatch(c, manifest, { confirm: true });
+            const report = await runBatch(c, manifest, { confirm: true, pollFor: (item) => pollOptions(ctx, item.name) });
             emit(ctx.io, `Batch done: ${report.succeeded} ok, ${report.failed} failed`, report);
             return report.failed === 0 ? 0 : 4;
         }

@@ -1,6 +1,24 @@
+import { ACCESS_LEVELS, MEDIA_TYPES, RESOLUTIONS } from "../client/types.js";
 import { importAndWait } from "./importAndWait.js";
 import { editAndWait } from "./editAndWait.js";
 import { publishAndWait } from "./publishAndWait.js";
+// Checked here because the API sees these only after the import and any paid agent edit have run.
+function parsePublish(raw, idx) {
+    if (raw === undefined)
+        return undefined;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error(`Manifest item ${idx} \`publish\` must be an object, for example {"access_level": "private"}.`);
+    }
+    const p = raw;
+    for (const [key, allowed] of [["access_level", ACCESS_LEVELS], ["media_type", MEDIA_TYPES], ["resolution", RESOLUTIONS]]) {
+        if (p[key] !== undefined && !allowed.includes(p[key])) {
+            throw new Error(`Manifest item ${idx} \`publish.${key}\` is ${JSON.stringify(p[key])}. Use one of: ${allowed.join(", ")}.`);
+        }
+    }
+    return raw;
+}
+// Private unless the manifest says otherwise; omitting it would publish at the drive's default.
+const accessLevel = (publish) => publish.access_level ?? "private";
 export function parseManifest(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
         throw new Error("Batch manifest must be a JSON object with an `items` array.");
@@ -29,7 +47,7 @@ export function parseManifest(raw) {
             project_id: typeof i.project_id === "string" ? i.project_id : undefined,
             project_name: typeof i.project_name === "string" ? i.project_name : undefined,
             agent_prompt: typeof i.agent_prompt === "string" ? i.agent_prompt : undefined,
-            publish: i.publish
+            publish: parsePublish(i.publish, idx)
         };
     });
     const concurrency = typeof obj.concurrency === "number" && obj.concurrency > 0 ? obj.concurrency : 2;
@@ -45,7 +63,7 @@ export function planBatch(m) {
         if (it.agent_prompt)
             parts.push(`agent("${it.agent_prompt}")`);
         if (it.publish)
-            parts.push(`publish(${it.publish.media_type ?? "Video"} ${it.publish.resolution ?? ""})`.trim());
+            parts.push(`publish(${[it.publish.media_type ?? "Video", it.publish.resolution, accessLevel(it.publish)].filter(Boolean).join(" ")})`);
         return `- ${it.name}: ${parts.join(" -> ")}`;
     });
     const willEdit = m.items.filter((i) => i.agent_prompt).length;
@@ -61,6 +79,7 @@ export function planBatch(m) {
 }
 async function runItem(client, item, m, opts) {
     const emit = (phase, detail) => opts.onItemEvent?.({ name: item.name, phase, detail });
+    const poll = opts.pollFor?.(item) ?? opts.poll;
     try {
         if (!("url" in item.source)) {
             throw new Error(`Item "${item.name}" uses a local file source; run it via the CLI import path, not the in-memory batch path.`);
@@ -73,13 +92,13 @@ async function runItem(client, item, m, opts) {
             callback_url: m.callback_url
         };
         emit("import");
-        const imp = await importAndWait(client, importReq, opts.poll);
+        const imp = await importAndWait(client, importReq, poll);
         if (!imp.ok)
             return { name: item.name, status: "failed", error: imp.error ?? "import failed" };
         let aiCredits;
         if (item.agent_prompt) {
             emit("agent");
-            const ed = await editAndWait(client, { project_id: imp.projectId, prompt: item.agent_prompt, callback_url: m.callback_url }, opts.poll);
+            const ed = await editAndWait(client, { project_id: imp.projectId, prompt: item.agent_prompt, callback_url: m.callback_url }, poll);
             if (!ed.ok)
                 return { name: item.name, status: "failed", projectId: imp.projectId, error: ed.error ?? "agent failed" };
             aiCredits = ed.aiCreditsUsed;
@@ -91,10 +110,9 @@ async function runItem(client, item, m, opts) {
                 project_id: imp.projectId,
                 media_type: item.publish.media_type,
                 resolution: item.publish.resolution,
-                // Private unless the manifest says otherwise; omitting it would publish at the drive's default.
-                access_level: item.publish.access_level ?? "private",
+                access_level: accessLevel(item.publish),
                 callback_url: m.callback_url
-            }, opts.poll);
+            }, poll);
             if (!pub.ok)
                 return { name: item.name, status: "failed", projectId: imp.projectId, error: pub.error ?? "publish failed" };
             shareUrl = pub.shareUrl;
